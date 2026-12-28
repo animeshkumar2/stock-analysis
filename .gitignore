@@ -1,0 +1,25 @@
+# Data files
+*.csv
+*.html
+*.parquet
+*.json
+!requirements.txt
+
+# Logs
+nohup.out
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.env
+venv/
+.venv/
+
+# IDE
+.kiro/
+.vscode/
+.idea/
+
+# OS
+.DS_Store

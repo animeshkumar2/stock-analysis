@@ -1,0 +1,159 @@
+// ═══════════════════════════════════════════════════════════════
+// DAILY S/R LEVELS — Siddharth Strategy
+// ═══════════════════════════════════════════════════════════════
+// Add to TradingView: Open Pine Editor → paste this → Add to Chart
+// Use on BTCUSDT Daily timeframe
+//
+// Shows: Auto S/R levels with strength, yesterday's high/low (for SL),
+//        EMA 20 trend filter, and 3:1 R:R target zones
+// ═══════════════════════════════════════════════════════════════
+
+//@version=6
+indicator("S/R + Siddharth Rules", overlay=true, max_lines_count=50, max_labels_count=50)
+
+// ── INPUTS ──
+pivotLen     = input.int(10, "Pivot Lookback", minval=3, maxval=50)
+touchZone    = input.float(0.5, "Touch Zone %", minval=0.1, maxval=2.0, step=0.1)
+minTouches   = input.int(2, "Min Touches to Show", minval=1, maxval=10)
+maxLevels    = input.int(6, "Max Levels Each Side", minval=1, maxval=10)
+showEMA      = input.bool(true, "Show EMA 20")
+showYestHL   = input.bool(true, "Show Yesterday High/Low (SL zones)")
+showRR       = input.bool(true, "Show 3:1 R:R Target")
+rrRatio      = input.float(3.0, "Reward:Risk Ratio", minval=1.0, maxval=10.0, step=0.5)
+
+// ── EMA 20 TREND FILTER ──
+ema20 = ta.ema(close, 20)
+plot(showEMA ? ema20 : na, "EMA 20", color=color.new(color.orange, 0), linewidth=2)
+
+// ── YESTERDAY'S HIGH/LOW (Stop Loss zones) ──
+var float yHigh = na
+var float yLow = na
+if showYestHL
+    yHigh := request.security(syminfo.tickerid, "D", high[1])
+    yLow  := request.security(syminfo.tickerid, "D", low[1])
+
+plot(showYestHL ? yHigh : na, "Yesterday High", color=color.new(color.red, 50), style=plot.style_steplinebr, linewidth=1)
+plot(showYestHL ? yLow  : na, "Yesterday Low",  color=color.new(color.green, 50), style=plot.style_steplinebr, linewidth=1)
+
+// ── PIVOT-BASED S/R DETECTION ──
+pivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+pivotLow  = ta.pivotlow(low, pivotLen, pivotLen)
+
+// Store pivot levels and count touches
+var float[] srLevels  = array.new_float()
+var int[]   srTouches = array.new_int()
+var int[]   srType    = array.new_int()  // 1 = resistance, -1 = support
+
+// Add new pivots
+if not na(pivotHigh)
+    level = pivotHigh
+    found = false
+    zone = level * touchZone / 100
+    for i = 0 to array.size(srLevels) - 1
+        if math.abs(array.get(srLevels, i) - level) <= zone
+            array.set(srTouches, i, array.get(srTouches, i) + 1)
+            // Update level to average
+            array.set(srLevels, i, (array.get(srLevels, i) + level) / 2)
+            found := true
+            break
+    if not found
+        array.push(srLevels, level)
+        array.push(srTouches, 1)
+        array.push(srType, 1)
+
+if not na(pivotLow)
+    level = pivotLow
+    found = false
+    zone = level * touchZone / 100
+    for i = 0 to array.size(srLevels) - 1
+        if math.abs(array.get(srLevels, i) - level) <= zone
+            array.set(srTouches, i, array.get(srTouches, i) + 1)
+            array.set(srLevels, i, (array.get(srLevels, i) + level) / 2)
+            found := true
+            break
+    if not found
+        array.push(srLevels, level)
+        array.push(srTouches, 1)
+        array.push(srType, -1)
+
+// ── DRAW S/R LEVELS ──
+if barstate.islast
+    // Clear old lines and labels
+    for i = 0 to array.size(srLevels) - 1
+        // nothing to clear on first run
+        true
+
+    // Sort by touches and draw strongest levels
+    supCount = 0
+    resCount = 0
+    
+    for i = 0 to array.size(srLevels) - 1
+        touches = array.get(srTouches, i)
+        level   = array.get(srLevels, i)
+        typ     = array.get(srType, i)
+        
+        if touches >= minTouches
+            isRes = level > close
+            isSup = level < close
+            
+            if isRes and resCount < maxLevels
+                // Resistance — red
+                strength = touches >= 10 ? "██" : touches >= 5 ? "██" : "█"
+                lineCol = touches >= 10 ? color.new(color.red, 20) : touches >= 5 ? color.new(color.red, 40) : color.new(color.red, 60)
+                line.new(bar_index - 60, level, bar_index + 10, level, color=lineCol, width=touches >= 10 ? 3 : 2, style=line.style_solid, extend=extend.right)
+                label.new(bar_index + 12, level, str.tostring(level, format.mintick) + " R (" + str.tostring(touches) + ")", style=label.style_label_left, color=color.new(color.red, 80), textcolor=color.red, size=size.small)
+                resCount += 1
+            
+            if isSup and supCount < maxLevels
+                // Support — green
+                lineCol = touches >= 10 ? color.new(color.green, 20) : touches >= 5 ? color.new(color.green, 40) : color.new(color.green, 60)
+                line.new(bar_index - 60, level, bar_index + 10, level, color=lineCol, width=touches >= 10 ? 3 : 2, style=line.style_solid, extend=extend.right)
+                label.new(bar_index + 12, level, str.tostring(level, format.mintick) + " S (" + str.tostring(touches) + ")", style=label.style_label_left, color=color.new(color.green, 80), textcolor=color.green, size=size.small)
+                supCount += 1
+
+// ── 3:1 R:R TARGET VISUALIZATION ──
+// If price is near support, show potential long target
+// If price is near resistance, show potential short target
+if showRR and barstate.islast
+    nearestSup = close
+    nearestRes = close
+    
+    for i = 0 to array.size(srLevels) - 1
+        level = array.get(srLevels, i)
+        touches = array.get(srTouches, i)
+        if touches >= minTouches
+            if level < close and (level > nearestSup or nearestSup == close)
+                nearestSup := level
+            if level > close and (level < nearestRes or nearestRes == close)
+                nearestRes := level
+    
+    if nearestSup != close
+        slDist = close - nearestSup
+        target = close + slDist * rrRatio
+        // Draw target zone
+        line.new(bar_index, target, bar_index + 20, target, color=color.new(color.blue, 40), width=1, style=line.style_dashed)
+        label.new(bar_index + 22, target, str.tostring(rrRatio, "#.#") + ":1 Target " + str.tostring(target, format.mintick), style=label.style_label_left, color=color.new(color.blue, 80), textcolor=color.blue, size=size.tiny)
+
+// ── INFO TABLE ──
+var table infoTable = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 80), border_width=1)
+if barstate.islast
+    table.cell(infoTable, 0, 0, "Siddharth Rules", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 0, "BTC Daily", text_color=color.yellow, text_size=size.small)
+    
+    trendDir = close > ema20 ? "▲ BULLISH" : "▼ BEARISH"
+    trendCol = close > ema20 ? color.green : color.red
+    table.cell(infoTable, 0, 1, "Trend (EMA20)", text_color=color.gray, text_size=size.tiny)
+    table.cell(infoTable, 1, 1, trendDir, text_color=trendCol, text_size=size.small)
+    
+    table.cell(infoTable, 0, 2, "Yesterday High", text_color=color.gray, text_size=size.tiny)
+    table.cell(infoTable, 1, 2, str.tostring(yHigh, format.mintick), text_color=color.red, text_size=size.tiny)
+    
+    table.cell(infoTable, 0, 3, "Yesterday Low", text_color=color.gray, text_size=size.tiny)
+    table.cell(infoTable, 1, 3, str.tostring(yLow, format.mintick), text_color=color.green, text_size=size.tiny)
+    
+    atr14 = ta.atr(14)
+    table.cell(infoTable, 0, 4, "ATR(14)", text_color=color.gray, text_size=size.tiny)
+    table.cell(infoTable, 1, 4, str.tostring(atr14, format.mintick), text_color=color.white, text_size=size.tiny)
+    
+    table.cell(infoTable, 0, 5, "R:R Target", text_color=color.gray, text_size=size.tiny)
+    table.cell(infoTable, 1, 5, str.tostring(rrRatio, "#.#") + ":1", text_color=color.blue, text_size=size.tiny)
